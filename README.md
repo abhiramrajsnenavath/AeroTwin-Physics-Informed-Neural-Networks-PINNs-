@@ -1,1 +1,161 @@
-# AeroTwin-Physics-Informed-Neural-Networks-PINNs-
+# AeroTwin — Industrial Digital Twin
+
+## Project Overview
+
+AeroTwin is a staged scientific machine learning project for exploring transient temperature fields in turbine blade systems.
+
+The project aims to combine governing heat-transfer equations, machine learning, and interactive 3D visualization to develop an industrial thermal digital twin prototype.
+
+## Problem and Objectives
+
+Industrial thermal systems are complex and expensive to model. AeroTwin aims to explore scientific machine learning approaches for thermal prediction and visualization.
+
+The main objectives are:
+
+- Study transient heat conduction in three-dimensional systems.
+- Establish a mathematical foundation for temperature prediction.
+- Generate synthetic analytical temperature datasets.
+- Develop a supervised neural network baseline.
+- Introduce Physics-Informed Neural Networks (PINNs).
+- Develop an interactive 3D digital twin dashboard.
+
+## Planned Architecture
+
+- `scientific_ml/` — Analytical data generation, neural network development, training, prediction, and evaluation.
+- `docs/` — Mathematical derivation, assumptions, and technical documentation.
+- `frontend/` — Planned interactive React and Three.js dashboard.
+
+## Mathematical Foundation
+
+The general transient heat conduction equation is:
+
+$$
+\rho c_p \frac{\partial T}{\partial t}
+= k\nabla^2 T + Q
+$$
+
+Assuming constant homogeneous isotropic material properties and no internal heat source, the equation reduces to:
+
+$$
+\frac{\partial T}{\partial t}
+= \alpha \nabla^2 T
+$$
+
+Where:
+
+- T = Temperature
+- t = Time
+- k = Thermal conductivity
+- ρ = Material density
+- cp = Specific heat capacity
+- Q = Internal heat source
+- α = Thermal diffusivity
+
+Thermal diffusivity is defined as:
+
+$$
+\alpha = \frac{k}{\rho c_p}
+$$
+
+The planned analytical benchmark uses α = 0.01 on normalized space and time.
+
+The closed-form temperature field is:
+
+$$
+T = 300 + 500e^{-3\alpha\pi^2t}
+\sin(\pi x)\sin(\pi y)\sin(\pi z)
+$$
+
+Detailed assumptions, derivation, and limitations are documented in the [mathematical model note](docs/week1_mathematical_model.md).
+
+## Technology Stack
+
+### Scientific Machine Learning
+
+- Python
+- NumPy
+- PyTorch
+- Matplotlib
+- Scikit-learn
+
+### Planned Frontend
+
+- React
+- Vite
+- Three.js
+- React Three Fiber
+- Drei
+- Lucide Icons
+
+### Development Tools
+
+- Visual Studio Code
+- Git
+- GitHub
+
+## Environment Setup
+
+Use Python 3.10 or newer.
+
+Create a virtual environment:
+
+```powershell
+py -m venv .venv
+```
+
+Activate the environment:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+Install the required dependencies:
+
+```powershell
+python -m pip install -r scientific_ml\requirements.txt
+```
+
+## Current Project Structure
+
+```text
+AeroTwin/
+├── docs/
+│   └── week1_mathematical_model.md
+├── scientific_ml/
+│   └── requirements.txt
+├── .gitignore
+└── README.md
+```
+
+## Development Progress
+
+### Week 1 — Day 1
+
+- [x] Project initialization
+- [x] Problem statement and objectives
+- [x] Technology stack selection
+- [x] Mathematical foundation documentation
+- [x] Python dependency configuration
+- [ ] Synthetic dataset generation
+- [ ] Neural network implementation
+- [ ] Model training
+- [ ] Prediction and evaluation
+- [ ] Frontend development
+- [ ] 3D turbine blade visualization
+
+## Current Limitations
+
+The proposed analytical temperature field is a synthetic benchmark, not turbine sensor data or CFD simulation data.
+
+The mathematical domain is a normalized unit cube with normalized time. Neural network training, physics-informed loss, and frontend integration are planned development stages.
+
+## Roadmap
+
+- **Week 1:** Mathematical foundation, synthetic dataset, supervised neural network baseline, and dashboard prototype.
+- **Week 2:** Physics-informed residual and initial/boundary constraints.
+- **Week 3:** Inverse parameter estimation and sensor-informed calibration.
+- **Week 4:** Model integration with the 3D digital twin and deployment optimization.
+
+## Project Status
+
+Under active development.
