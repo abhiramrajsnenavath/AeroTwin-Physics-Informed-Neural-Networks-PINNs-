@@ -3,48 +3,67 @@ import { useMemo } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { Shape } from "three";
+import { PI } from "three/src/nodes/math/MathNode.js";
 
 function TurbineBlade() {
   const bladeShape = useMemo(() => {
     const shape = new Shape();
 
-    shape.moveTo(-0.28, -1.1);
-    shape.bezierCurveTo(-0.34, -0.3, -0.18, 0.65, 0.12, 1.15);
-    shape.bezierCurveTo(0.38, 0.8, 0.3, -0.2, 0.28, -1.1);
-    shape.closePath();
+    shape.moveTo(-0.48, -1.1);
+    shape.bezierCurveTo(
+      -0.62, -0.35,
+      -0.38, 0.65,
+      0.18, 1.15
+    );
 
+    shape.bezierCurveTo(
+      0.65, 0.75,
+      0.52, -0.35,
+      0.48, -1.1
+    );
+
+    shape.closePath();
     return shape;
+
   }, []);
 
   return (
     <group>
-      {/* Turbine blade */}
-      <mesh rotation={[0, 0, -0.12]}>
+      {/*MAIN TURBINE BLADE */}
+      <mesh rotation = {[0, 0, -0.12]}>
         <extrudeGeometry
-          args={[
-            bladeShape,
-            {
-              depth: 0.14,
-              bevelEnabled: true,
-              bevelThickness: 0.04,
-              bevelSize: 0.04,
-              bevelSegments: 3,
-            },
-          ]}
+        args={[
+          bladeShape,
+          {
+            depth: 0.18,
+            bevelEnabled: true,
+            bevelThickness: 0.05,
+            bevelSize: 0.05,
+            bevelSegments: 4,
+            curveSegments: 24,
+          },
+        ]}
         />
         <meshStandardMaterial
-          color="#91b7d5"
-          metalness={0.8}
-          roughness={0.25}
+        color="#91b7d5"
+        metalness={0.85}
+        roughness={0.22}
         />
-      </mesh>
+        </mesh>
+        {/* BLADE MOUNTING HUB */}
+<mesh
+  position={[0, -1.2, 0.05]}
+  rotation={[Math.PI / 2, 0, 0]}
+>
+  <cylinderGeometry args={[0.3, 0.3, 0.25, 32]} />
+  <meshStandardMaterial
+    color="#52677d"
+    metalness={0.8}
+    roughness={0.3}
+  />
+</mesh>
+      </group>
 
-      {/* Blade mounting hub */}
-      <mesh position={[0, -1.2, 0.05]}>
-        <cylinderGeometry args={[0.3, 0.3, 0.25, 32]} />
-        <meshStandardMaterial color="#52677d" metalness={0.8} />
-      </mesh>
-    </group>
   );
 }
 
