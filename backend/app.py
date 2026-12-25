@@ -89,6 +89,8 @@ def _load_deepxde_pinn(ckpt_path: Path) -> nn.Module | None:
             return None
     from deepxde.nn import FNN
 
+import utils.transport
+import utils.session
     if hasattr(torch, "set_default_device"):
         torch.set_default_device(prev_device)
 
