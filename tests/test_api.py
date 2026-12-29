@@ -25,6 +25,31 @@ class TestAeroTwinAPI(unittest.TestCase):
         self.assertIn("device", data)
         self.assertIn("available_models", data)
 
+    def test_rejects_coordinates_below_zero(self):
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/predict-field",
+                json={
+                    "coords": [[-0.1, 0.5, 0.5]],
+                    "time": 0.5
+             }
+            )
+
+        self.assertEqual(response.status_code, 422)
+
+
+    def test_rejects_coordinates_above_one(self):
+        with TestClient(app) as client:
+            response = client.post(
+             "/api/predict-field",
+                json={
+                    "coords": [[0.5, 1.1, 0.5]],
+                    "time": 0.5
+             }
+         )
+
+        self.assertEqual(response.status_code, 422)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -34,6 +34,7 @@ DEVICE = torch.device("cpu")
 
 ModelName = Literal["pytorch_pinn"]
 
+
 class PredictFieldRequest(BaseModel):
     """Coordinates and time for temperature prediction."""
 
@@ -49,8 +50,14 @@ class PredictFieldRequest(BaseModel):
                 raise ValueError(
                     "Each coordinate must contain exactly 3 values [x, y, z]"
                 )
-        return value
 
+            for coordinate in row:
+                if not 0.0 <= coordinate <= 1.0:
+                    raise ValueError(
+                        "All coordinates must be between 0 and 1"
+                    )
+
+        return value
 
 class PredictFieldResponse(BaseModel):
     """Predicted temperatures and inference information."""
@@ -173,7 +180,7 @@ def predict_field(
         payload.coords,
         dtype=torch.float32,
         device=DEVICE
-    ).clamp(0.0, 1.0)
+    )
 
     t_col = torch.full(
         (xyz.shape[0], 1),
