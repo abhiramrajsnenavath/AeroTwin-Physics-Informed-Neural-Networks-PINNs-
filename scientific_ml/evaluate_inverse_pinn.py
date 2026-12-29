@@ -1,4 +1,4 @@
-
+﻿
 """Evaluate inverse PINN on held-out sensor locations."""
 
 import argparse
@@ -106,10 +106,11 @@ def main():
     print("Estimated alpha:", estimated_alpha)
     print("Reference alpha:", TRUE_ALPHA)
     print("Alpha relative error (%):", alpha_error)
-    print("Temperature MSE (K²):", mse)
+    print("Temperature MSE (K-¦):", mse)
     print("Temperature MAE (K):", mae)
     print("Temperature RMSE (K):", rmse)
 
 
 if __name__ == "__main__":
     main()
+
