@@ -1,60 +1,115 @@
 
-"""Evaluate the trained inverse PINN."""
+"""Evaluate inverse PINN on held-out sensor locations."""
 
+import argparse
 from pathlib import Path
 
-import torch
 import numpy as np
+import torch
 
 from scientific_ml.inverse_pinn import (
     InversePINN,
     load_sensor_observations,
 )
 
+SEED = 42
+TRUE_ALPHA = 0.01
 
 DATA_PATH = Path("scientific_ml/data/sensor_observations.csv")
-CHECKPOINT_PATH = Path(
+DEFAULT_CHECKPOINT_PATH = Path(
     "scientific_ml/outputs/inverse_pinn/inverse_pinn.pth"
 )
 
-# Load all sensor observations.
-coords, temperatures = load_sensor_observations(DATA_PATH)
 
-# Recreate the trained model.
-checkpoint = torch.load(
-    CHECKPOINT_PATH,
-    map_location="cpu",
-    weights_only=True,
-)
+def create_sensor_split(coords, seed=SEED):
+    """Reproduce the training script's sensor-level split."""
 
-model = InversePINN(
-    initial_alpha=checkpoint["initial_alpha"]
-)
+    locations, group_ids = np.unique(
+        coords[:, :3].cpu().numpy(),
+        axis=0,
+        return_inverse=True,
+    )
 
-model.load_state_dict(checkpoint["model_state_dict"])
-model.eval()
+    rng = np.random.default_rng(seed)
+    order = rng.permutation(len(locations))
 
-# Generate predictions.
-with torch.no_grad():
-    predictions = model(coords)
+    train_count = int(0.8 * len(locations))
+    validation_ids = order[train_count:]
 
-# Calculate errors in Kelvin.
-errors = predictions - temperatures
+    validation_mask = np.isin(group_ids, validation_ids)
 
-mae = torch.mean(torch.abs(errors)).item()
-rmse = torch.sqrt(torch.mean(errors ** 2)).item()
+    return np.flatnonzero(validation_mask), len(locations), len(validation_ids)
 
-estimated_alpha = model.alpha.item()
-true_alpha = 0.01
 
-relative_error = (
-    abs(estimated_alpha - true_alpha) / true_alpha
-) * 100
+def main():
+    parser = argparse.ArgumentParser(
+        description="Evaluate an inverse PINN checkpoint."
+    )
+    parser.add_argument(
+        "--checkpoint",
+        type=Path,
+        default=DEFAULT_CHECKPOINT_PATH,
+        help="Path to the trained inverse PINN checkpoint.",
+    )
+    args = parser.parse_args()
 
-print("\nINVERSE PINN EVALUATION")
-print("-----------------------")
-print("Estimated alpha:", estimated_alpha)
-print("Reference alpha:", true_alpha)
-print("Alpha relative error (%):", relative_error)
-print("Temperature MAE (K):", mae)
-print("Temperature RMSE (K):", rmse)
+    if not DATA_PATH.is_file():
+        raise FileNotFoundError(f"Dataset not found: {DATA_PATH}")
+
+    if not args.checkpoint.is_file():
+        raise FileNotFoundError(
+            f"Checkpoint not found: {args.checkpoint}. "
+            "Train the inverse PINN or provide a valid path "
+            "using --checkpoint."
+        )
+
+    coords, temperatures = load_sensor_observations(DATA_PATH)
+
+    indices, total_sensors, validation_sensor_count = (
+        create_sensor_split(coords)
+    )
+    indices = torch.tensor(indices, dtype=torch.long)
+
+    validation_coords = coords[indices]
+    validation_targets = temperatures[indices]
+
+    checkpoint = torch.load(
+        args.checkpoint,
+        map_location="cpu",
+        weights_only=True,
+    )
+
+    model = InversePINN(
+        initial_alpha=checkpoint["initial_alpha"]
+    )
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model.eval()
+
+    with torch.no_grad():
+        predictions = model(validation_coords)
+        errors = predictions - validation_targets
+
+        mse = torch.mean(errors ** 2).item()
+        mae = torch.mean(torch.abs(errors)).item()
+        rmse = float(np.sqrt(mse))
+
+    estimated_alpha = model.alpha.item()
+    alpha_error = (
+        abs(estimated_alpha - TRUE_ALPHA) / TRUE_ALPHA
+    ) * 100
+
+    print("\nINVERSE PINN HELD-OUT EVALUATION")
+    print("--------------------------------")
+    print("Total sensors:", total_sensors)
+    print("Validation sensors:", validation_sensor_count)
+    print("Validation observations:", len(validation_coords))
+    print("Estimated alpha:", estimated_alpha)
+    print("Reference alpha:", TRUE_ALPHA)
+    print("Alpha relative error (%):", alpha_error)
+    print("Temperature MSE (K²):", mse)
+    print("Temperature MAE (K):", mae)
+    print("Temperature RMSE (K):", rmse)
+
+
+if __name__ == "__main__":
+    main()
