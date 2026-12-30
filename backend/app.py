@@ -1,4 +1,4 @@
-"""FastAPI server exposing live PyTorch & DeepXDE PINN thermal inference for the 3D dashboard."""
+"""FastAPI server exposing live PyTorch, DeepXDE, and Inverse PINN thermal inference."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import sys
 import time as pytime
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 
 os.environ.setdefault("DDE_BACKEND", "pytorch")
 
@@ -18,8 +18,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
+from scientific_ml.inverse_pinn import InversePINN, diffusivity_to_conductivity
 from scientific_ml.pinn_physics import AMPLITUDE_K, BASE_TEMP_K
 from scientific_ml.train_pinn import PINN, train_forward_pinn
 
@@ -27,15 +28,17 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_DIR = REPO_ROOT / "scientific_ml" / "outputs"
 FRONTEND_DIR = REPO_ROOT / "frontend"
 DEVICE = torch.device("cpu")
+PLAYBACK_WINDOW_SEC = 10.0
 
-ModelName = Literal["pytorch_pinn", "deepxde_pinn"]
+ModelName = Literal["pytorch_pinn", "deepxde_pinn", "inverse_pinn"]
 
 
 class PredictFieldRequest(BaseModel):
-    """Batched spatial coordinates (x, y, z in [0, 1]) and normalized time t in [0, 1]."""
+    """Batched spatial coordinates (x, y, z in [0, 1]) and time (normalized [0,1] or 0-10 s)."""
 
     coords: list[list[float]] = Field(..., min_length=1, max_length=100_000)
-    time: float = Field(..., ge=0.0, le=1.0)
+    time: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    time_sec: Optional[float] = Field(default=None, ge=0.0, le=PLAYBACK_WINDOW_SEC)
     model: ModelName = "pytorch_pinn"
 
     @field_validator("coords")
@@ -46,12 +49,23 @@ class PredictFieldRequest(BaseModel):
                 raise ValueError("Each coordinate row must contain exactly 3 values [x, y, z]")
         return value
 
+    @model_validator(mode="after")
+    def _resolve_time(self) -> "PredictFieldRequest":
+        if self.time is None and self.time_sec is None:
+            raise ValueError("Either 'time' (in [0, 1]) or 'time_sec' (in [0, 10]) must be provided")
+        if self.time is None and self.time_sec is not None:
+            self.time = float(self.time_sec) / PLAYBACK_WINDOW_SEC
+        elif self.time_sec is None and self.time is not None:
+            self.time_sec = float(self.time) * PLAYBACK_WINDOW_SEC
+        return self
+
 
 class PredictFieldResponse(BaseModel):
     """Predicted Kelvin temperatures and inference telemetry for the requested mesh vertices."""
 
     model_used: ModelName
     time: float
+    time_sec: float
     vertex_count: int
     temperatures: list[float]
     min_temp_k: float
@@ -101,6 +115,34 @@ def _load_deepxde_pinn(ckpt_path: Path) -> nn.Module | None:
     return net
 
 
+def _load_inverse_pinn(ckpt_path: Path) -> tuple[nn.Module | None, dict[str, Any] | None]:
+    if not ckpt_path.exists():
+        return None, None
+    checkpoint = torch.load(ckpt_path, map_location=DEVICE, weights_only=True)
+    model = InversePINN(initial_alpha=float(checkpoint.get("initial_alpha", 0.005))).to(DEVICE)
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model.eval()
+
+    summary_path = ckpt_path.parent / "inverse_summary.json"
+    if summary_path.exists():
+        summary = json.loads(summary_path.read_text())
+    else:
+        est_alpha = float(model.alpha.item())
+        true_alpha = float(checkpoint.get("true_alpha", 0.01))
+        summary = {
+            "true_alpha": true_alpha,
+            "estimated_alpha": round(est_alpha, 6),
+            "alpha_relative_error_pct": round(abs(est_alpha - true_alpha) / true_alpha * 100.0, 3),
+            "reference_conductivity_w_mk": round(diffusivity_to_conductivity(true_alpha), 2),
+            "estimated_conductivity_w_mk": round(diffusivity_to_conductivity(est_alpha), 2),
+            "validation_mae_k": checkpoint.get("validation_mae_k"),
+            "validation_rmse_k": checkpoint.get("validation_rmse_k"),
+            "sensor_locations": [],
+            "convergence_history": [],
+        }
+    return model, summary
+
+
 def _load_audit_report(audit_path: Path) -> dict[str, Any] | None:
     if not audit_path.exists():
         return None
@@ -108,17 +150,22 @@ def _load_audit_report(audit_path: Path) -> dict[str, Any] | None:
 
 
 class ModelRegistry:
-    """Holds loaded PINN models and audit metadata for request serving."""
+    """Holds loaded PINN models, audit metrics, and inverse-discovery summary."""
 
     def __init__(self) -> None:
         self.models: dict[ModelName, nn.Module] = {}
         self.audit: dict[str, Any] | None = None
+        self.inverse_summary: dict[str, Any] | None = None
 
     def load(self) -> None:
         self.models["pytorch_pinn"] = _load_pytorch_pinn(OUTPUT_DIR / "temperature_pinn.pt")
         deepxde_net = _load_deepxde_pinn(OUTPUT_DIR / "deepxde_pinn.pt")
         if deepxde_net is not None:
             self.models["deepxde_pinn"] = deepxde_net
+        inverse_net, inverse_summary = _load_inverse_pinn(OUTPUT_DIR / "inverse_pinn" / "inverse_pinn.pth")
+        if inverse_net is not None:
+            self.models["inverse_pinn"] = inverse_net
+        self.inverse_summary = inverse_summary
         self.audit = _load_audit_report(OUTPUT_DIR / "physics_audit.json")
 
 
@@ -131,7 +178,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="AeroTwin PINN Digital Twin API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="AeroTwin PINN Digital Twin API", version="1.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -143,14 +190,16 @@ app.add_middleware(
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    """Return loaded model status, compute device, and cached physics audit metrics."""
+    """Return loaded model status, compute device, audit, and inverse-discovery metadata."""
     if not registry.models:
         registry.load()
     return {
         "status": "ok",
         "device": str(DEVICE),
+        "playback_window_sec": PLAYBACK_WINDOW_SEC,
         "available_models": list(registry.models.keys()),
         "audit": registry.audit,
+        "inverse_discovery": registry.inverse_summary,
     }
 
 
@@ -162,6 +211,16 @@ def get_audit() -> dict[str, Any]:
     if registry.audit is None:
         raise HTTPException(status_code=404, detail="physics_audit.json not found")
     return registry.audit
+
+
+@app.get("/api/inverse-discovery")
+def get_inverse_discovery() -> dict[str, Any]:
+    """Return discovered thermal diffusivity, conductivity, and sensor probe metadata."""
+    if registry.inverse_summary is None:
+        _, registry.inverse_summary = _load_inverse_pinn(OUTPUT_DIR / "inverse_pinn" / "inverse_pinn.pth")
+    if registry.inverse_summary is None:
+        raise HTTPException(status_code=404, detail="inverse_pinn checkpoint not found")
+    return registry.inverse_summary
 
 
 @app.post("/api/predict-field", response_model=PredictFieldResponse)
@@ -177,6 +236,7 @@ def predict_field(payload: PredictFieldRequest) -> PredictFieldResponse:
             detail=f"Model '{payload.model}' is not loaded. Available: {list(registry.models.keys())}",
         )
 
+    assert payload.time is not None and payload.time_sec is not None
     xyz = torch.tensor(payload.coords, dtype=torch.float32, device=DEVICE).clamp(0.0, 1.0)
     t_col = torch.full((xyz.shape[0], 1), float(payload.time), dtype=torch.float32, device=DEVICE)
     xyzt = torch.cat([xyz, t_col], dim=1)
@@ -190,6 +250,7 @@ def predict_field(payload: PredictFieldRequest) -> PredictFieldResponse:
     return PredictFieldResponse(
         model_used=payload.model,
         time=float(payload.time),
+        time_sec=float(payload.time_sec),
         vertex_count=len(temps),
         temperatures=temps,
         min_temp_k=min(temps),

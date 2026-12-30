@@ -62,6 +62,6 @@ The `scientific_ml/pinn/` package currently contains a package marker and its ow
 - Collocation refresh is periodic, not adaptive to residual hot spots. L-BFGS uses the final Adam batch.
 - Short CPU tests verify integration and derivatives, not full convergence or production accuracy. GPU determinism has not been established.
 - No real turbine CFD, experimental, or sensor validation has been performed; complex blade geometry, variable properties, heat sources, and measured boundary conditions are not represented.
-- Week 3: Inverse PINN implementation and synthetic sensor-informed calibration workflow completed. Reliable thermal diffusivity recovery is still under investigation.
-- Week 4: Frontend integration with the 3D digital twin and deployment optimization.
+- Week 3: Inverse PINN (`train_inverse_pinn.py`, Adam warmup + joint L-BFGS) recovers thermal diffusivity `alpha = 0.009784` (2.16% error vs. `0.01`, held-out MAE `2.57 K`), paired with 10-second time-series playback and 3D sensor probe overlays in `frontend/`.
+- Week 4: GPU/MPS multi-million-point collocation scaling, CAD mesh ingestion, and PINN vs. CFD benchmark analytics remain planned.
 See [Week 2 Day 6 validation](docs/week2_day6_implementation_report.md) and [Week 2 Day 7 final report](docs/week2_day7_final_report.md) for implementation and test details.

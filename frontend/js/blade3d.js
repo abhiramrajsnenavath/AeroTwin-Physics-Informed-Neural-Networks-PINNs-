@@ -85,6 +85,10 @@ export class TurbineBladeScene {
     this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.scene.add(this.mesh);
 
+    this.sensorGroup = new THREE.Group();
+    this.sensorGroup.visible = false;
+    this.scene.add(this.sensorGroup);
+
     this._activeController = null;
     this._requestSeq = 0;
 
@@ -107,6 +111,26 @@ export class TurbineBladeScene {
     return coords;
   }
 
+  setSensorMarkers(sensorLocations, visible) {
+    while (this.sensorGroup.children.length > 0) {
+      const child = this.sensorGroup.children[0];
+      child.geometry.dispose();
+      child.material.dispose();
+      this.sensorGroup.remove(child);
+    }
+    if (Array.isArray(sensorLocations) && sensorLocations.length > 0) {
+      const positions = [];
+      for (const [nx, ny, nz] of sensorLocations) {
+        positions.push(nx * 2 - 1, ny * 2 - 1, nz * 2.3 - 1.15);
+      }
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      const mat = new THREE.PointsMaterial({ color: 0x38bdf8, size: 0.055 });
+      this.sensorGroup.add(new THREE.Points(geom, mat));
+    }
+    this.sensorGroup.visible = Boolean(visible);
+  }
+
   resize() {
     const w = this.mountEl.clientWidth || 640;
     const h = this.mountEl.clientHeight || 480;
@@ -115,20 +139,22 @@ export class TurbineBladeScene {
     this.renderer.setSize(w, h);
   }
 
-  async updateThermalField(timeSec, { model = "pytorch_pinn", apiBase = "" } = {}) {
+  async updateThermalField(timeSec, { model = "pytorch_pinn", apiBase = "", windowSec = 10.0 } = {}) {
     if (this._activeController) {
       this._activeController.abort();
     }
     const controller = new AbortController();
     this._activeController = controller;
     const seq = ++this._requestSeq;
+    const timeNorm = clamp01(timeSec / windowSec);
 
     const response = await fetch(`${apiBase}/api/predict-field`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         coords: this.normalizedCoords,
-        time: timeSec,
+        time: timeNorm,
+        time_sec: timeSec,
         model,
       }),
       signal: controller.signal,
@@ -165,6 +191,7 @@ export class TurbineBladeScene {
       this._activeController.abort();
       this._activeController = null;
     }
+    this.setSensorMarkers([], false);
     cancelAnimationFrame(this._raf);
     window.removeEventListener("resize", this._onResize);
     this.controls.dispose();

@@ -24,6 +24,20 @@ except ImportError:
     )
 
 
+# Representative turbine blade superalloy (Inconel 718) properties for k = alpha * rho * cp
+REFERENCE_DENSITY_KG_M3 = 8190.0
+REFERENCE_SPECIFIC_HEAT_J_KG_K = 435.0
+
+
+def diffusivity_to_conductivity(
+    alpha: float,
+    density: float = REFERENCE_DENSITY_KG_M3,
+    specific_heat: float = REFERENCE_SPECIFIC_HEAT_J_KG_K,
+) -> float:
+    """Convert thermal diffusivity alpha into thermal conductivity k = alpha * rho * cp."""
+    return float(alpha) * density * specific_heat
+
+
 class InversePINN(nn.Module):
     """Predict temperature while learning positive thermal diffusivity."""
 

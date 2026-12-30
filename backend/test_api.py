@@ -25,6 +25,7 @@ def test_serves_frontend_and_static_assets() -> None:
         app_js = client.get("/js/app.js")
         assert app_js.status_code == 200
         assert "/api/health" in app_js.text
+        assert "WINDOW_SEC = 10.0" in app_js.text
 
 
 def test_health_reports_loaded_pinn_models() -> None:
@@ -33,12 +34,12 @@ def test_health_reports_loaded_pinn_models() -> None:
         assert res.status_code == 200
         body = res.json()
         assert body["status"] == "ok"
+        assert body["playback_window_sec"] == 10.0
         assert "pytorch_pinn" in body["available_models"]
         assert body["audit"] is not None
 
 
 def test_predict_field_returns_physically_consistent_cooling() -> None:
-    # Representative 3D mesh coordinates spanning interior and near-boundary points
     coords = [
         [0.5, 0.5, 0.5],
         [0.25, 0.5, 0.5],
@@ -52,16 +53,20 @@ def test_predict_field_returns_physically_consistent_cooling() -> None:
         d0 = res_t0.json()
         assert d0["vertex_count"] == len(coords)
         assert d0["model_used"] == "pytorch_pinn"
+        assert d0["time_sec"] == 0.0
         assert 780.0 < d0["temperatures"][0] < 820.0
         assert 290.0 < d0["temperatures"][3] < 315.0
 
-        res_t1 = client.post("/api/predict-field", json={"coords": coords, "time": 1.0, "model": "pytorch_pinn"})
-        assert res_t1.status_code == 200
-        d1 = res_t1.json()
-        assert d1["mean_temp_k"] < d0["mean_temp_k"]
+        # Also verify 10-second window mapping: time_sec=10.0 maps to normalized time=1.0
+        res_t10 = client.post("/api/predict-field", json={"coords": coords, "time_sec": 10.0, "model": "pytorch_pinn"})
+        assert res_t10.status_code == 200
+        d10 = res_t10.json()
+        assert d10["time"] == 1.0
+        assert d10["time_sec"] == 10.0
+        assert d10["mean_temp_k"] < d0["mean_temp_k"]
 
 
-def test_predict_field_supports_deepxde_and_rejects_invalid_payloads() -> None:
+def test_predict_field_supports_deepxde_inverse_and_rejects_invalid_payloads() -> None:
     coords = [[0.5, 0.5, 0.5], [0.3, 0.4, 0.6]]
     with TestClient(app) as client:
         health = client.get("/api/health").json()
@@ -70,8 +75,19 @@ def test_predict_field_supports_deepxde_and_rejects_invalid_payloads() -> None:
             assert res.status_code == 200
             assert res.json()["model_used"] == "deepxde_pinn"
 
+        if "inverse_pinn" in health["available_models"]:
+            res_inv = client.post("/api/predict-field", json={"coords": coords, "time_sec": 5.0, "model": "inverse_pinn"})
+            assert res_inv.status_code == 200
+            assert res_inv.json()["model_used"] == "inverse_pinn"
+            disc = client.get("/api/inverse-discovery")
+            assert disc.status_code == 200
+            assert abs(disc.json()["estimated_alpha"] - 0.01) / 0.01 < 0.05
+
         bad_coord = client.post("/api/predict-field", json={"coords": [[0.5, 0.5]], "time": 0.25})
         assert bad_coord.status_code == 422
 
         bad_time = client.post("/api/predict-field", json={"coords": coords, "time": 1.5})
         assert bad_time.status_code == 422
+
+        bad_window = client.post("/api/predict-field", json={"coords": coords, "time_sec": 12.0})
+        assert bad_window.status_code == 422
