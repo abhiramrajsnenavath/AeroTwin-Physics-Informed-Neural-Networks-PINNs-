@@ -90,9 +90,12 @@ function App() {
         if (!active || !payload) return;
         setTelemetry(payload);
         const label = SHORT_MODEL_LABELS[payload.model_used] || payload.model_used;
+        const timing = payload.client_cached
+          ? "cached 0 ms"
+          : `${payload.inference_ms.toFixed(2)} ms${payload.cached ? " • server cache" : ""}`;
         setStatus({
           state: "ok",
-          message: `Live ${label} (${payload.inference_ms.toFixed(2)} ms)`,
+          message: `Live ${label} (${timing})`,
         });
       })
       .catch((err) => {

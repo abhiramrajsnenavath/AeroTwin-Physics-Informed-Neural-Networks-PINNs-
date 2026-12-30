@@ -91,6 +91,8 @@ export class TurbineBladeScene {
 
     this._activeController = null;
     this._requestSeq = 0;
+    this._frameCache = new Map();
+    this._maxCacheEntries = 256;
 
     this._onResize = () => this.resize();
     window.addEventListener("resize", this._onResize);
@@ -139,14 +141,35 @@ export class TurbineBladeScene {
     this.renderer.setSize(w, h);
   }
 
+  _applyThermalColors(temperatures) {
+    const col = this.geometry.getAttribute("color");
+    for (let i = 0; i < col.count; i += 1) {
+      const [r, g, b] = plasmaColor((temperatures[i] - 300) / 500);
+      col.setXYZ(i, r, g, b);
+    }
+    col.needsUpdate = true;
+  }
+
   async updateThermalField(timeSec, { model = "pytorch_pinn", apiBase = "", windowSec = 10.0 } = {}) {
+    const timeNorm = clamp01(timeSec / windowSec);
+    const cacheKey = `${model}:${timeNorm.toFixed(4)}`;
+    const cached = this._frameCache.get(cacheKey);
+    if (cached) {
+      if (this._activeController) {
+        this._activeController.abort();
+        this._activeController = null;
+      }
+      this._requestSeq += 1;
+      this._applyThermalColors(cached.temperatures);
+      return { ...cached, client_cached: true };
+    }
+
     if (this._activeController) {
       this._activeController.abort();
     }
     const controller = new AbortController();
     this._activeController = controller;
     const seq = ++this._requestSeq;
-    const timeNorm = clamp01(timeSec / windowSec);
 
     const response = await fetch(`${apiBase}/api/predict-field`, {
       method: "POST",
@@ -166,17 +189,17 @@ export class TurbineBladeScene {
     }
 
     const payload = await response.json();
+    if (this._frameCache.size >= this._maxCacheEntries) {
+      const oldestKey = this._frameCache.keys().next().value;
+      this._frameCache.delete(oldestKey);
+    }
+    this._frameCache.set(cacheKey, payload);
+
     if (seq !== this._requestSeq) {
       return null;
     }
 
-    const col = this.geometry.getAttribute("color");
-    const temps = payload.temperatures;
-    for (let i = 0; i < col.count; i += 1) {
-      const [r, g, b] = plasmaColor((temps[i] - 300) / 500);
-      col.setXYZ(i, r, g, b);
-    }
-    col.needsUpdate = true;
+    this._applyThermalColors(payload.temperatures);
     return payload;
   }
 
@@ -191,6 +214,7 @@ export class TurbineBladeScene {
       this._activeController.abort();
       this._activeController = null;
     }
+    this._frameCache.clear();
     this.setSensorMarkers([], false);
     cancelAnimationFrame(this._raf);
     window.removeEventListener("resize", this._onResize);
