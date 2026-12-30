@@ -85,8 +85,14 @@ export class TurbineBladeScene {
     this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.scene.add(this.mesh);
 
+    this.sensorGroup = new THREE.Group();
+    this.sensorGroup.visible = false;
+    this.scene.add(this.sensorGroup);
+
     this._activeController = null;
     this._requestSeq = 0;
+    this._frameCache = new Map();
+    this._maxCacheEntries = 256;
 
     this._onResize = () => this.resize();
     window.addEventListener("resize", this._onResize);
@@ -107,6 +113,26 @@ export class TurbineBladeScene {
     return coords;
   }
 
+  setSensorMarkers(sensorLocations, visible) {
+    while (this.sensorGroup.children.length > 0) {
+      const child = this.sensorGroup.children[0];
+      child.geometry.dispose();
+      child.material.dispose();
+      this.sensorGroup.remove(child);
+    }
+    if (Array.isArray(sensorLocations) && sensorLocations.length > 0) {
+      const positions = [];
+      for (const [nx, ny, nz] of sensorLocations) {
+        positions.push(nx * 2 - 1, ny * 2 - 1, nz * 2.3 - 1.15);
+      }
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      const mat = new THREE.PointsMaterial({ color: 0x38bdf8, size: 0.055 });
+      this.sensorGroup.add(new THREE.Points(geom, mat));
+    }
+    this.sensorGroup.visible = Boolean(visible);
+  }
+
   resize() {
     const w = this.mountEl.clientWidth || 640;
     const h = this.mountEl.clientHeight || 480;
@@ -115,7 +141,29 @@ export class TurbineBladeScene {
     this.renderer.setSize(w, h);
   }
 
-  async updateThermalField(timeSec, { model = "pytorch_pinn", apiBase = "" } = {}) {
+  _applyThermalColors(temperatures) {
+    const col = this.geometry.getAttribute("color");
+    for (let i = 0; i < col.count; i += 1) {
+      const [r, g, b] = plasmaColor((temperatures[i] - 300) / 500);
+      col.setXYZ(i, r, g, b);
+    }
+    col.needsUpdate = true;
+  }
+
+  async updateThermalField(timeSec, { model = "pytorch_pinn", apiBase = "", windowSec = 10.0 } = {}) {
+    const timeNorm = clamp01(timeSec / windowSec);
+    const cacheKey = `${model}:${timeNorm.toFixed(4)}`;
+    const cached = this._frameCache.get(cacheKey);
+    if (cached) {
+      if (this._activeController) {
+        this._activeController.abort();
+        this._activeController = null;
+      }
+      this._requestSeq += 1;
+      this._applyThermalColors(cached.temperatures);
+      return { ...cached, client_cached: true };
+    }
+
     if (this._activeController) {
       this._activeController.abort();
     }
@@ -128,7 +176,8 @@ export class TurbineBladeScene {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         coords: this.normalizedCoords,
-        time: timeSec,
+        time: timeNorm,
+        time_sec: timeSec,
         model,
       }),
       signal: controller.signal,
@@ -140,17 +189,17 @@ export class TurbineBladeScene {
     }
 
     const payload = await response.json();
+    if (this._frameCache.size >= this._maxCacheEntries) {
+      const oldestKey = this._frameCache.keys().next().value;
+      this._frameCache.delete(oldestKey);
+    }
+    this._frameCache.set(cacheKey, payload);
+
     if (seq !== this._requestSeq) {
       return null;
     }
 
-    const col = this.geometry.getAttribute("color");
-    const temps = payload.temperatures;
-    for (let i = 0; i < col.count; i += 1) {
-      const [r, g, b] = plasmaColor((temps[i] - 300) / 500);
-      col.setXYZ(i, r, g, b);
-    }
-    col.needsUpdate = true;
+    this._applyThermalColors(payload.temperatures);
     return payload;
   }
 
@@ -165,6 +214,8 @@ export class TurbineBladeScene {
       this._activeController.abort();
       this._activeController = null;
     }
+    this._frameCache.clear();
+    this.setSensorMarkers([], false);
     cancelAnimationFrame(this._raf);
     window.removeEventListener("resize", this._onResize);
     this.controls.dispose();

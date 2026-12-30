@@ -31,7 +31,11 @@ def test_default_architecture_has_four_hidden_layers_of_64_tanh() -> None:
 
 def test_checkpoint_roundtrip() -> None:
     model = TemperatureMLP()
-    temp_parent = Path(os.environ["LOCALAPPDATA"]) / "Temp"
+    temp_parent = (
+        Path(os.environ["LOCALAPPDATA"]) / "Temp"
+        if "LOCALAPPDATA" in os.environ
+        else Path(tempfile.gettempdir())
+    )
     fd, temp_name = tempfile.mkstemp(prefix="aerotwin_checkpoint_", suffix=".pth", dir=temp_parent)
     os.close(fd)
     ckpt_path = Path(temp_name)

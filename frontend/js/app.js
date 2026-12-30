@@ -4,14 +4,31 @@ import { TurbineBladeScene } from "./blade3d.js";
 
 const h = React.createElement;
 const API_BASE = window.location.protocol === "file:" ? "http://127.0.0.1:8000" : "";
+const WINDOW_SEC = 10.0;
+
+const MODEL_LABELS = {
+  pytorch_pinn: "PyTorch PINN (Autograd + L-BFGS)",
+  deepxde_pinn: "DeepXDE PINN (PyTorch backend)",
+  inverse_pinn: "Inverse PINN (Discovered α)",
+};
+
+const SHORT_MODEL_LABELS = {
+  pytorch_pinn: "PyTorch PINN",
+  deepxde_pinn: "DeepXDE PINN",
+  inverse_pinn: "Inverse PINN",
+};
 
 function App() {
   const [timeSec, setTimeSec] = useState(0.0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1.0);
   const [wireframe, setWireframe] = useState(false);
+  const [showSensors, setShowSensors] = useState(false);
   const [selectedModel, setSelectedModel] = useState("pytorch_pinn");
   const [availableModels, setAvailableModels] = useState(["pytorch_pinn"]);
   const [telemetry, setTelemetry] = useState(null);
   const [audit, setAudit] = useState(null);
+  const [inverseInfo, setInverseInfo] = useState(null);
   const [status, setStatus] = useState({ state: "loading", message: "Connecting to PINN backend..." });
   const mountRef = useRef(null);
   const sceneRef = useRef(null);
@@ -31,6 +48,9 @@ function App() {
         if (data.audit) {
           setAudit(data.audit);
         }
+        if (data.inverse_discovery) {
+          setInverseInfo(data.inverse_discovery);
+        }
       })
       .catch((err) => {
         if (!cancelled) {
@@ -49,17 +69,33 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (!isPlaying) return undefined;
+    const stepSec = 0.2 * playbackSpeed;
+    const timer = window.setInterval(() => {
+      setTimeSec((prev) => {
+        const next = prev + stepSec;
+        return next > WINDOW_SEC ? 0.0 : Number(next.toFixed(2));
+      });
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, playbackSpeed]);
+
+  useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
     let active = true;
     scene
-      .updateThermalField(timeSec, { model: selectedModel, apiBase: API_BASE })
+      .updateThermalField(timeSec, { model: selectedModel, apiBase: API_BASE, windowSec: WINDOW_SEC })
       .then((payload) => {
         if (!active || !payload) return;
         setTelemetry(payload);
+        const label = SHORT_MODEL_LABELS[payload.model_used] || payload.model_used;
+        const timing = payload.client_cached
+          ? "cached 0 ms"
+          : `${payload.inference_ms.toFixed(2)} ms${payload.cached ? " • server cache" : ""}`;
         setStatus({
           state: "ok",
-          message: `Live ${payload.model_used === "deepxde_pinn" ? "DeepXDE PINN" : "PyTorch PINN"} (${payload.inference_ms.toFixed(2)} ms)`,
+          message: `Live ${label} (${timing})`,
         });
       })
       .catch((err) => {
@@ -77,8 +113,15 @@ function App() {
     }
   }, [wireframe]);
 
+  useEffect(() => {
+    if (sceneRef.current) {
+      sceneRef.current.setSensorMarkers(inverseInfo?.sensor_locations || [], showSensors);
+    }
+  }, [inverseInfo, showSensors]);
+
   const activeAuditKey = selectedModel === "deepxde_pinn" ? "DeepXDE PINN" : "PyTorch PINN";
-  const activeAudit = audit?.models?.[activeAuditKey];
+  const activeAudit = selectedModel === "inverse_pinn" ? null : audit?.models?.[activeAuditKey];
+  const timeNorm = timeSec / WINDOW_SEC;
 
   return h(
     "div",
@@ -87,7 +130,7 @@ function App() {
       "header",
       { className: "header" },
       h("h1", null, "AeroTwin — 3D Turbine Blade Digital Twin"),
-      h("span", { className: "badge" }, "Live PINN • React + Three.js")
+      h("span", { className: "badge" }, "Live PINN • 10s Playback")
     ),
     h(
       "main",
@@ -114,26 +157,62 @@ function App() {
               onChange: (e) => setSelectedModel(e.target.value),
             },
             availableModels.map((m) =>
-              h(
-                "option",
-                { key: m, value: m },
-                m === "deepxde_pinn" ? "DeepXDE PINN (PyTorch backend)" : "PyTorch PINN (Autograd + L-BFGS)"
-              )
+              h("option", { key: m, value: m }, MODEL_LABELS[m] || m)
             )
           )
         ),
         h(
           "div",
           { className: "card" },
-          h("label", null, `Time t = ${timeSec.toFixed(2)} (normalized)`),
+          h(
+            "label",
+            null,
+            `Time-Series Playback: ${timeSec.toFixed(1)} s / ${WINDOW_SEC.toFixed(0)} s (t* = ${timeNorm.toFixed(2)})`
+          ),
           h("input", {
             type: "range",
             min: 0,
-            max: 1,
-            step: 0.02,
+            max: WINDOW_SEC,
+            step: 0.1,
             value: timeSec,
             onChange: (e) => setTimeSec(Number(e.target.value)),
-          })
+          }),
+          h(
+            "div",
+            { className: "playback-row" },
+            h(
+              "button",
+              {
+                type: "button",
+                className: `btn ${isPlaying ? "btn-active" : ""}`,
+                onClick: () => setIsPlaying((p) => !p),
+              },
+              isPlaying ? "Pause" : "Play"
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "btn",
+                onClick: () => {
+                  setIsPlaying(false);
+                  setTimeSec(0.0);
+                },
+              },
+              "Reset"
+            ),
+            h(
+              "select",
+              {
+                className: "select speed-select",
+                value: playbackSpeed,
+                onChange: (e) => setPlaybackSpeed(Number(e.target.value)),
+              },
+              [0.5, 1.0, 2.0].map((spd) =>
+                h("option", { key: spd, value: spd }, `${spd}×`)
+              )
+            )
+          )
         ),
         h(
           "div",
@@ -154,8 +233,35 @@ function App() {
             { style: { display: "flex", gap: "8px", marginTop: "8px", cursor: "pointer" } },
             h("input", { type: "checkbox", checked: wireframe, onChange: (e) => setWireframe(e.target.checked) }),
             "Wireframe Mesh"
-          )
+          ),
+          inverseInfo?.sensor_locations?.length > 0 &&
+            h(
+              "label",
+              { style: { display: "flex", gap: "8px", marginTop: "4px", cursor: "pointer" } },
+              h("input", {
+                type: "checkbox",
+                checked: showSensors,
+                onChange: (e) => setShowSensors(e.target.checked),
+              }),
+              `Show Sensor Probes (${inverseInfo.sensor_locations.length})`
+            )
         ),
+        inverseInfo &&
+          h(
+            "div",
+            { className: "card" },
+            h("label", null, "Week 3: Inverse Parameter Discovery"),
+            h(
+              "div",
+              { className: "metrics-grid" },
+              h("span", null, `Discovered α: ${inverseInfo.estimated_alpha}`),
+              h("span", null, `True α: ${inverseInfo.true_alpha}`),
+              h("span", null, `α Rel Error: ${inverseInfo.alpha_relative_error_pct}%`),
+              h("span", null, `Val MAE: ${inverseInfo.validation_mae_k} K`),
+              h("span", null, `k (est): ${inverseInfo.estimated_conductivity_w_mk} W/mK`),
+              h("span", null, `k (ref): ${inverseInfo.reference_conductivity_w_mk} W/mK`)
+            )
+          ),
         activeAudit &&
           h(
             "div",
